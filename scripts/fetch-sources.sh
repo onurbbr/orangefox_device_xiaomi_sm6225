@@ -12,6 +12,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# On NixOS the AOSP build tools need the FHS layout; re-enter inside
+# scripts/nix/shell.nix first. Everywhere else this is a no-op.
+# shellcheck source=nix/wrap.sh
+. "$ROOT/scripts/nix/wrap.sh"
+nix_reexec "$ROOT/scripts/nix/shell.nix" "$ROOT/scripts/fetch-sources.sh" "$@"
+
 # shellcheck source=/dev/null
 . "$ROOT/configs/ofox.env"
 
@@ -43,10 +50,27 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-for tool in git repo; do
-	command -v "$tool" >/dev/null 2>&1 ||
-		die "'$tool' is not in PATH (repo: https://storage.googleapis.com/git-repo-downloads/repo)"
-done
+# `repo` is a single Python script, not a package every distribution carries.
+# NixOS has no package for it at all, so fetch it once into a cache the same way
+# the CI image does; any distribution without it gets the same treatment.
+ensure_repo() {
+	command -v repo >/dev/null 2>&1 && return 0
+	local bin="${XDG_CACHE_HOME:-$HOME/.cache}/orangefox-build/bin"
+	mkdir -p "$bin"
+	if [ ! -x "$bin/repo" ]; then
+		echo "==> installing repo into $bin" >&2
+		curl -fsSL "$OFOX_REPO_URL" -o "$bin/repo" ||
+			die "could not download $OFOX_REPO_URL"
+		chmod +x "$bin/repo"
+	fi
+	PATH="$bin:$PATH"
+	export PATH
+	command -v repo >/dev/null 2>&1 ||
+		die "repo is not runnable from $bin (is python3 installed?)"
+}
+
+command -v git >/dev/null 2>&1 || die "'git' is not in PATH"
+ensure_repo
 
 mkdir -p "$(dirname "$DIR")"
 

@@ -16,6 +16,7 @@ scripts. It does not hold the OrangeFox sources, which are synced at build time:
   recovery kernel image and the modules that were linked with it.
 - `configs/ofox.env` — the OrangeFox manifest branch and the sync helper.
 - `scripts/fetch-sources.sh`, `scripts/check-host.sh`.
+- `scripts/nix/shell.nix` — the FHS environment a build needs on NixOS.
 - `build.sh` — one entry point: fetch, stage, build, package.
 - `.github/workflows/build.yml` — the same thing on GitHub Actions.
 
@@ -49,6 +50,11 @@ scripts/check-host.sh                  # tools, disk, memory
 The first build syncs the OrangeFox `fox_16.0` manifest (about 100 GB on disk). A
 build needs about 120 GB free, 16 GB of RAM, and takes a while;
 `docs/BUILDING-LOCALLY.md` has the details and the failure modes.
+
+On NixOS nothing has to be installed: both scripts notice the distribution and
+re-enter `scripts/nix/shell.nix`, which supplies the JDK 17 and the FHS layout the
+AOSP prebuilt tools expect. `repo` is downloaded into
+`~/.cache/orangefox-build/bin` on first use on any distribution that lacks it.
 
 The output lands in `out-release/`:
 

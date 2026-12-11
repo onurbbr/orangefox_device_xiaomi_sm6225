@@ -9,6 +9,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# On NixOS the AOSP build tools need the FHS layout; re-enter inside
+# scripts/nix/shell.nix first. Everywhere else this is a no-op. --help is
+# answered before the sandbox is built so it stays instant.
+# shellcheck source=scripts/nix/wrap.sh
+. "$ROOT/scripts/nix/wrap.sh"
+case "${1:-}" in
+-h | --help) ;;
+*) nix_reexec "$ROOT/scripts/nix/shell.nix" "$ROOT/build.sh" "$@" ;;
+esac
+
 # shellcheck source=/dev/null
 . "$ROOT/configs/ofox.env"
 

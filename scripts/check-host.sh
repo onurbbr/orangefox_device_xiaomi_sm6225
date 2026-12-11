@@ -10,6 +10,12 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# On NixOS most of these live in scripts/nix/shell.nix; check from in there.
+# shellcheck source=nix/wrap.sh
+. "$ROOT/scripts/nix/wrap.sh"
+nix_reexec "$ROOT/scripts/nix/shell.nix" "$ROOT/scripts/check-host.sh" "$@"
+
 missing=0
 
 ok() { printf '  %-28s %s\n' "$1" "$2"; }
@@ -19,13 +25,19 @@ bad() {
 }
 
 echo "==> build tools"
-for tool in git repo python3 zip unzip curl rsync bc bison flex gcc g++ make; do
+for tool in git python3 zip unzip curl rsync bc bison flex gcc g++ make; do
 	if command -v "$tool" >/dev/null 2>&1; then
 		ok "$tool" "$(command -v "$tool")"
 	else
 		bad "$tool"
 	fi
 done
+# fetch-sources.sh installs repo itself when the distribution has no package.
+if command -v repo >/dev/null 2>&1; then
+	ok "repo" "$(command -v repo)"
+else
+	ok "repo" "not installed yet (fetch-sources.sh downloads it)"
+fi
 
 echo "==> kernel"
 kernel="$ROOT/device/prebuilt/kernel"
