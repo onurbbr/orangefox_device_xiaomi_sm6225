@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+#
+# Build an OrangeFox recovery for tapas / topaz on the 6.18 kernel.
+#
+# The repository holds the device tree, the kernel image and the modules it was
+# built with, and the build scripts; the OrangeFox sources are synced into fox/
+# and cached there, so a second build starts from what the first one downloaded.
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+. "$ROOT/configs/ofox.env"
+
+FETCH=1
+FETCH_ONLY=0
+JOBS="${BUILD_JOBS:-2}"
+OUT_DIR="$ROOT/out-release"
+DEVICE_SRC="$ROOT/device"
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+usage() {
+	cat <<'EOF'
+usage: build.sh [options]
+
+  --no-fetch             use the sources already in fox/
+  --fetch-only           sync the sources and stop
+  --jobs N               parallel jobs for m (default 2; Soong wants memory)
+  --out DIR              where the image and the zip are written (default out-release)
+  --device-dir DIR       device tree to stage (default device)
+  -h, --help             this text
+EOF
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--no-fetch) FETCH=0; shift ;;
+	--fetch-only) FETCH_ONLY=1; shift ;;
+	--jobs) JOBS="${2:?--jobs needs a number}"; shift 2 ;;
+	--out) OUT_DIR="${2:?--out needs a path}"; shift 2 ;;
+	--device-dir) DEVICE_SRC="${2:?--device-dir needs a path}"; shift 2 ;;
+	-h | --help) usage; exit 0 ;;
+	*) die "unknown option '$1' (try --help)" ;;
+	esac
+done
+
+case "$OFOX_DIR" in
+/*) FOX="$OFOX_DIR" ;;
+*) FOX="$ROOT/$OFOX_DIR" ;;
+esac
+DEVICE_DEST="$FOX/device/xiaomi/topaz"
+
+# ---- Phase 0: sources ---------------------------------------------------
+
+if [ "$FETCH_ONLY" -eq 1 ] || [ "$FETCH" -eq 1 ]; then
+	echo "=== Phase 0: fetch the OrangeFox $OFOX_BRANCH sources ==="
+	"$ROOT/scripts/fetch-sources.sh"
+fi
+if [ "$FETCH_ONLY" -eq 1 ]; then
+	exit 0
+fi
+
+[ -d "$FOX/build/soong" ] || die "$FOX is not an OrangeFox checkout; run without --no-fetch"
+
+# ---- Phase 1: stage the device tree -------------------------------------
+
+echo "=== Phase 1: stage the device tree ==="
+rm -rf "$DEVICE_DEST"
+mkdir -p "$(dirname "$DEVICE_DEST")"
+rsync -a "$DEVICE_SRC/" "$DEVICE_DEST/"
+# Local conveniences must not leak into the build.
+rm -rf "$DEVICE_DEST/.git"
+
+# ---- Phase 2: kernel and modules ---------------------------------------
+
+echo "=== Phase 2: check the kernel and the modules ==="
+KERNEL_IMG="$DEVICE_DEST/prebuilt/kernel"
+MOD_DIR="$DEVICE_DEST/prebuilt/vendor/lib/modules/1.1"
+
+# The image and the modules must come from the same kernel build: ThinLTO and CFI
+# fix the module ABI at link time, so a module from another build does not load.
+[ -s "$KERNEL_IMG" ] || die "no kernel image at $KERNEL_IMG"
+[ -d "$MOD_DIR" ] || die "no module directory at $MOD_DIR"
+
+KREL="$(grep -aoE '[0-9]+\.[0-9]+\.[0-9]+-android[0-9]+-[0-9]+-[0-9]{5}-g[0-9a-f]{12}' "$KERNEL_IMG" | head -n 1)"
+[ -n "$KREL" ] || die "$KERNEL_IMG does not carry a kernel release string"
+
+# Every module the device tree loads by name has to be here, or the recovery
+# starts with a driver missing instead of failing the build.
+missing=0
+while IFS= read -r mod; do
+	[ -f "$MOD_DIR/$mod" ] || { echo "MISSING: $mod" >&2; missing=$((missing + 1)); }
+done < <(awk '/TW_LOAD_VENDOR_MODULES|TW_POST_DECRYPT_MODULES/ {
+		while (match($0, /[A-Za-z0-9_.-]+\.ko/)) {
+			print substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH)
+		}
+	}' "$DEVICE_DEST/device.mk" | sort -u)
+[ "$missing" -eq 0 ] || die "$missing module(s) the device tree names are not in $MOD_DIR"
+
+echo "    kernel $KREL, $(ls -1 "$MOD_DIR"/*.ko | wc -l) modules"
+
+# ---- Phase 3: lunch -----------------------------------------------------
+
+echo "=== Phase 3: configure the build ==="
+cd "$FOX"
+
+export ALLOW_MISSING_DEPENDENCIES=true
+export FOX_BUILD_DEVICE=topaz
+export FOX_BUILD_TYPE="${FOX_BUILD_TYPE:-Unofficial}"
+export LC_ALL=C
+export GOMEMLIMIT="${GOMEMLIMIT:-11GiB}"
+export GOGC="${GOGC:-30}"
+export USE_CCACHE=0
+unset CCACHE_EXEC CCACHE_DIR CCACHE_MAXSIZE
+
+# shellcheck disable=SC1091
+set +u
+. build/envsetup.sh
+set -u
+
+# AndroidProducts.mk declares twrp_topaz-{user,userdebug,eng}. A lunch target may
+# also carry a release config (twrp_topaz-<release>-eng); try the plain variant
+# first and fall back to the release configs the branch ships.
+COMBOS=("twrp_topaz-eng")
+for scl in build/release/build_config/*.scl; do
+	[ -e "$scl" ] || continue
+	COMBOS+=("twrp_topaz-$(basename "$scl" .scl)-eng")
+done
+
+LUNCHED=""
+for combo in "${COMBOS[@]}"; do
+	if lunch "$combo" >/dev/null 2>&1; then
+		LUNCHED="$combo"
+		break
+	fi
+done
+[ -n "$LUNCHED" ] || die "no lunch target worked (tried: ${COMBOS[*]})"
+echo "lunch: $LUNCHED"
+
+# ---- Phase 4: build -----------------------------------------------------
+
+echo "=== Phase 4: build recoveryimage (jobs: $JOBS) ==="
+m -j"$JOBS" recoveryimage
+
+# ---- Phase 5: package ---------------------------------------------------
+
+echo "=== Phase 5: package ==="
+PRODUCT_OUT="$(get_build_var PRODUCT_OUT 2>/dev/null || true)"
+[ -n "$PRODUCT_OUT" ] && [ -d "$PRODUCT_OUT" ] || PRODUCT_OUT="out/target/product/topaz"
+[ -f "$PRODUCT_OUT/recovery.img" ] || die "no recovery.img in $PRODUCT_OUT"
+
+mkdir -p "$OUT_DIR"
+install -m 0644 "$PRODUCT_OUT/recovery.img" "$OUT_DIR/recovery-ofox-$KREL-topaz.img"
+
+fox_zip="$(ls -1t "$PRODUCT_OUT"/OrangeFox-*.zip 2>/dev/null | head -n 1 || true)"
+if [ -n "$fox_zip" ]; then
+	install -m 0644 "$fox_zip" "$OUT_DIR/"
+else
+	echo "WARNING: no OrangeFox-*.zip in $PRODUCT_OUT; only the image was produced" >&2
+fi
+
+rm -f "$OUT_DIR/SHA256SUMS"
+(
+	cd "$OUT_DIR"
+	sha256sum ./*.img ./*.zip >SHA256SUMS
+	cat SHA256SUMS
+)
+
+echo "=== done: $OUT_DIR ==="
