@@ -1,0 +1,38 @@
+NOTICE — third-party material in this repository
+
+This repository contains a device tree derived from other projects, plus
+scripts written for it. Each part keeps the licence it arrived with; nothing
+here relicenses it.
+
+The device tree — device/
+  Upstream: https://gitlab.com/OrangeFox/device/topaz, branch fox_16.0,
+  commit 5ba52918e4cfee35449bcb7ffbd801a611c9cf83 ("More wlan"),
+  maintained by the OrangeFox Recovery Project.
+  Original tapas tree: chickendrop89 (device_xiaomi_sm6225ad-recovery).
+  Files derived from AOSP carry SPDX-License-Identifier: Apache-2.0 in their
+  headers; files derived from OrangeFox carry GPL-3.0-or-later.
+  Changes made here: the 5.15 kernel and its 234 modules were removed from
+  prebuilt/ and replaced with the 6.18 kernel and the modules linked with it,
+  the module lists in device.mk name the 6.18 modules, ashmem is loaded in
+  on early-init, and the README was rewritten. Nothing else was edited.
+
+The kernel image and the modules
+  Built from https://github.com/onurbbr/android_kernel_xiaomi_sm6225 (Linux
+  6.18.39 Android Common Kernel plus the tapas board support), released under
+  GPL-2.0. They sit in device/prebuilt/ as they came out of one kernel build:
+  the image and the modules have to be linked together, because LTO and CFI
+  make a module's types and vermagic match only its own build. The source for
+  them is the repository above at the commit named by the release string in the
+  image.
+
+Vendored binaries in device/prebuilt/vendor and device/recovery/root
+  These are the device's own prebuilt vendor components (HAL service binaries,
+  the vibratorfeature service, the touch firmwares and their calibration data,
+  the keymint/gatekeeper/qseecomd stack and its libraries). They come from the
+  stock Xiaomi firmware and the upstream device tree, and are redistributed
+  unmodified with the tree that ships them.
+
+The recovery itself
+  The OrangeFox recovery and TWRP sources are fetched at build time from
+  https://gitlab.com/OrangeFox/Manifest.git (branch fox_16.0) and are not part
+  of this repository.
