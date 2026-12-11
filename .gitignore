@@ -1,0 +1,12 @@
+# Fetch-and-build outputs
+/fox/
+/out/
+/out-release/
+
+# A dropped-in AnyKernel3 zip, and the artifacts this build writes
+/prebuilt/
+*.img
+*.zip
+
+__pycache__/
+*.py[cod]
