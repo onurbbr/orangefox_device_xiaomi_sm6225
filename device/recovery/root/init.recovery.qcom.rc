@@ -11,6 +11,8 @@ service unified-script /system/bin/unified-script.sh
 on early-init
     write /sys/fs/selinux/enforce 0
     write /proc/sys/kernel/firmware_config/force_sysfs_fallback 1
+    # 6.18 builds ashmem as a module; the GUI calls ashmem_create_region at startup
+    insmod /vendor/lib/modules/1.1/ashmem.ko
 
 on early-fs
     write /proc/sys/walt/sched_lib_name "recovery,magiskboot,Updater,updater,update_engine_sideload"

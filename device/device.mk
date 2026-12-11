@@ -122,7 +122,10 @@ TW_INPUT_BLACKLIST := "uinput-goodix"
 
 TW_CUSTOM_CPU_TEMP_PATH := "/sys/class/thermal/thermal_zone7/temp"
 TW_BRIGHTNESS_PATH      := "/sys/class/backlight/panel0-backlight/brightness"
-TW_LOAD_VENDOR_MODULES  += "adsp_loader_dlkm.ko focaltech_ts_i2c.ko goodix_ts_9896.ko qti_battery_charger.ko camera.ko cnss_prealloc.ko cnss_nl.ko wlan_firmware_service.ko cnss_utils.ko icnss2.ko rmnet_wlan.ko rmnet_core.ko rmnet_ctl.ko"
+# 6.18.39 names: ashmem, the touch drivers, the charger fuel gauge, the WLAN stack.
+# qti_battery_charger.ko does not exist in this kernel; the board charges through
+# nopmi-chg and sm5602_fg, and ashmem is a module rather than built in.
+TW_LOAD_VENDOR_MODULES  += "ashmem.ko adsp_loader_dlkm.ko focaltech_fts_i2c.ko goodix_ts.ko nt36xxx-i2c.ko synaptics_tcm_ts.ko xiaomi_touch.ko leds-qpnp-vibrator-ldo-tz.ko nopmi-chg.ko sm5602_fg.ko cnss_prealloc.ko cnss_nl.ko cnss_utils.ko wlan_firmware_service.ko icnss2.ko rmnet_wlan.ko rmnet_core.ko rmnet_ctl.ko"
 TW_POST_DECRYPT_MODULES := "cfg80211.ko gsim.ko ipam.ko qca_cld3_wlan.ko"
 
 TW_BATTERY_SYSFS_WAIT_SECONDS := 6
