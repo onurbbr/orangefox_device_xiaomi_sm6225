@@ -1,0 +1,134 @@
+name: Build OrangeFox 16.0 (topaz / tapas, Linux 6.18)
+
+on:
+  workflow_dispatch:
+    inputs:
+      fox_build_type:
+        description: "FOX_BUILD_TYPE label"
+        required: false
+        default: "Unofficial"
+        type: string
+      jobs:
+        description: "Parallel jobs for m"
+        required: false
+        default: "2"
+        type: string
+
+env:
+  FOX_BUILD_DEVICE: topaz
+  LC_ALL: C
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - name: Make room and shield the runner agent
+        run: |
+          set -euxo pipefail
+          df -h / /mnt
+          sudo systemctl stop systemd-oomd systemd-oomd.socket 2>/dev/null || true
+          sudo rm -rf \
+            /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache \
+            /usr/share/swift /usr/local/.ghcup /usr/local/share/powershell \
+            /usr/local/share/chromium /usr/local/julia* /usr/local/share/boost* \
+            /opt/az /usr/share/miniconda* /usr/lib/jvm /usr/share/gradle* \
+            /usr/local/lib/node_modules /usr/local/share/vcpkg /home/linuxbrew \
+            /usr/lib/google-cloud-sdk /usr/local/aws-cli /usr/share/rust \
+            /home/runner/.rustup /usr/share/doc /usr/share/man || true
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /opt/swapfile || true
+          sudo docker system prune -af --volumes || true
+          sudo apt-get clean
+          # Soong wants memory: keep the physical RAM for it and swap to disk.
+          sudo fallocate -l 20G /opt/swapfile
+          sudo chmod 600 /opt/swapfile
+          sudo mkswap /opt/swapfile
+          sudo swapon /opt/swapfile
+          sudo sysctl -w vm.swappiness=30 || true
+          for pid in $(pgrep -f "Runner\.(Listener|Worker)" || true); do
+            echo -1000 | sudo tee "/proc/$pid/oom_score_adj" >/dev/null || true
+            sudo renice -n -15 -p "$pid" >/dev/null 2>&1 || true
+            sudo ionice -c 1 -n 0 -p "$pid" >/dev/null 2>&1 || true
+          done
+          free -h
+          swapon --show
+          df -h / /mnt
+
+      - name: Install the build dependencies and repo
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            bc bison build-essential ccache cpio curl flex fontconfig \
+            g++-multilib gcc-multilib git git-lfs gnupg gperf imagemagick \
+            lib32ncurses-dev lib32readline-dev lib32z1-dev libelf-dev \
+            liblz4-tool libncurses-dev libncurses6 libsdl1.2-dev libssl-dev \
+            libxml2 libxml2-utils lzop openjdk-17-jdk-headless \
+            pngcrush python3 python-is-python3 rsync schedtool squashfs-tools \
+            xsltproc zip zlib1g-dev zstd unzip xz-utils
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libncurses.so.5 ] && [ -e /usr/lib/x86_64-linux-gnu/libncurses.so.6 ]; then
+            sudo ln -sf libncurses.so.6 /usr/lib/x86_64-linux-gnu/libncurses.so.5
+          fi
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ] && [ -e /usr/lib/x86_64-linux-gnu/libtinfo.so.6 ]; then
+            sudo ln -sf libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+          fi
+          sudo ldconfig
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod +x /usr/local/bin/repo
+          git config --global user.name "tapas build"
+          git config --global user.email "build@localhost"
+
+      - name: Check out the device tree
+        uses: actions/checkout@v4
+
+      - name: Fetch the OrangeFox sources
+        run: |
+          set -euxo pipefail
+          export OFOX_DIR="/mnt/fox"
+          sudo mkdir -p "$OFOX_DIR"
+          sudo chown -R "$(id -u):$(id -g)" "$OFOX_DIR"
+          ./scripts/fetch-sources.sh
+          df -h / /mnt
+
+      - name: Build recoveryimage
+        env:
+          FOX_BUILD_TYPE: ${{ inputs.fox_build_type }}
+          GOMEMLIMIT: 11GiB
+          GOGC: "30"
+          OFOX_DIR: /mnt/fox
+        run: |
+          set -euxo pipefail
+          df -h / /mnt
+          free -h
+          ./build.sh --no-fetch --jobs "${{ inputs.jobs }}"
+          df -h / /mnt
+
+      - name: Verify the artifacts
+        run: |
+          set -euxo pipefail
+          ls -lh out-release
+          cd out-release
+          sha256sum -c SHA256SUMS
+          for z in ./*.zip; do
+            if [ -e "$z" ]; then unzip -l "$z" | tail -n 15; fi
+          done
+
+      - name: Upload the recovery
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-16.0-topaz
+          path: out-release/*
+          if-no-files-found: error
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            out-release/**
+            /mnt/fox/out/verbose.log.gz
+            /mnt/fox/out/error.log
+          if-no-files-found: warn
+          retention-days: 7
