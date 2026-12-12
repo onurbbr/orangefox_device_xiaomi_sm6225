@@ -28,7 +28,9 @@ The kernel image and the modules
 Vendored binaries in device/prebuilt/vendor and device/recovery/root
   These are the device's own prebuilt vendor components (HAL service binaries,
   the vibratorfeature service, the touch firmwares and their calibration data,
-  the keymint/gatekeeper/qseecomd stack and its libraries). They come from the
+  the keymint/gatekeeper/qseecomd stack and its libraries, and the boot control
+  HAL implementation android.hardware.boot@1.0-impl-1.2-qti.so that the recovery
+  needs to select a slot). They come from the
   stock Xiaomi firmware and the upstream device tree, and are redistributed
   unmodified with the tree that ships them.
 
