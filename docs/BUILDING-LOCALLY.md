@@ -63,9 +63,10 @@ in `device/prebuilt/vendor/lib/modules/1.1/`.
 ./build.sh --no-fetch    # sources already synced
 ```
 
-`build.sh` picks the lunch target from the tree: `twrp_topaz-eng` first, then
-`twrp_topaz-<release>-eng` for each `build/release/build_config/*.scl`, and prints
-which one it used. It exports `ALLOW_MISSING_DEPENDENCIES=true`,
+`build.sh` picks the lunch target from the tree: `twrp_topaz-<release>-eng` for
+each `build/release/build_config/*.scl` (fox_16.0 requires the three-part form),
+falling back to `twrp_topaz-eng`, and prints which one it used. It exports
+`ALLOW_MISSING_DEPENDENCIES=true`,
 `FOX_BUILD_DEVICE=topaz`, `FOX_BUILD_TYPE=Unofficial`, `LC_ALL=C`,
 `GOMEMLIMIT=11GiB`, `GOGC=30`, and turns ccache off.
 

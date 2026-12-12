@@ -128,26 +128,36 @@ unset CCACHE_EXEC CCACHE_DIR CCACHE_MAXSIZE
 # shellcheck disable=SC1091
 set +u
 . build/envsetup.sh
-set -u
 
-# AndroidProducts.mk declares twrp_topaz-{user,userdebug,eng}. A lunch target may
-# also carry a release config (twrp_topaz-<release>-eng); try the plain variant
-# first and fall back to the release configs the branch ships.
-COMBOS=("twrp_topaz-eng")
+# AndroidProducts.mk declares twrp_topaz-<release>-<variant>; the branch rejects
+# the two-part form, so the release configs the tree ships come first and the
+# bare name is kept only as a fallback for branches that accept it.
+LUNCH_ERR="$(mktemp)"
+COMBOS=()
 for scl in build/release/build_config/*.scl; do
 	[ -e "$scl" ] || continue
 	COMBOS+=("twrp_topaz-$(basename "$scl" .scl)-eng")
 done
+COMBOS+=("twrp_topaz-eng")
 
 LUNCHED=""
 for combo in "${COMBOS[@]}"; do
-	if lunch "$combo" >/dev/null 2>&1; then
+	if lunch "$combo" >"$LUNCH_ERR" 2>&1; then
 		LUNCHED="$combo"
 		break
 	fi
 done
-[ -n "$LUNCHED" ] || die "no lunch target worked (tried: ${COMBOS[*]})"
+if [ -z "$LUNCHED" ]; then
+	sed -n '1,12p' "$LUNCH_ERR" >&2
+	rm -f "$LUNCH_ERR"
+	die "no lunch target worked (tried: ${COMBOS[*]})"
+fi
+rm -f "$LUNCH_ERR"
 echo "lunch: $LUNCHED"
+
+# envsetup.sh and the Soong wrappers read variables that are not always set, so
+# nounset stays off for the rest of the build. errexit comes back on.
+set -e
 
 # ---- Phase 4: build -----------------------------------------------------
 
