@@ -83,6 +83,26 @@ rsync -a "$DEVICE_SRC/" "$DEVICE_DEST/"
 # Local conveniences must not leak into the build.
 rm -rf "$DEVICE_DEST/.git"
 
+# ---- Phase 1b: the fixes the synced tree needs -------------------------
+#
+# fox/ is fetched, so a fix to it cannot be kept there. Every patch under
+# patches/ is applied to the top of that tree; one that is already in place is
+# recognised rather than failing on the second run.
+
+echo "=== Phase 1b: apply the source fixes ==="
+shopt -s nullglob
+for p in "$ROOT"/patches/*.patch; do
+	name="$(basename "$p")"
+	if patch -d "$FOX" -p1 -R --dry-run -f -s <"$p" >/dev/null 2>&1; then
+		echo "  already applied: $name"
+	elif patch -d "$FOX" -p1 --forward -f -s <"$p"; then
+		echo "  applied: $name"
+	else
+		die "$name does not apply to the synced tree; the branch may have moved"
+	fi
+done
+shopt -u nullglob
+
 # ---- Phase 2: kernel and modules ---------------------------------------
 
 echo "=== Phase 2: check the kernel and the modules ==="
