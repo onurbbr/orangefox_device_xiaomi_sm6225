@@ -110,22 +110,36 @@ TW_INCLUDE_FUSE_NTFS    := true
 TW_INCLUDE_REPACKTOOLS  := true
 TW_INCLUDE_RESETPROP    := true
 TW_INCLUDE_LIBRESETPROP := true
-TW_DEFAULT_BRIGHTNESS   := 750
+TW_DEFAULT_BRIGHTNESS   := 1020
 TW_MAX_BRIGHTNESS       := 2047
 TW_EXTRA_LANGUAGES      := true
 TW_EXCLUDE_APEX         := true
 TW_INCLUDE_FASTBOOTD    := true
-TW_FRAMERATE 		:= 60
+TWRP_INCLUDE_LOGCAT     := true
+TW_INCLUDE_PYTHON       := true
+TW_NO_SCREEN_BLANK      := true
+TW_FRAMERATE            := 120
 
 # Blacklist Goodix fingerprint. There's no reason to include this input in recovery
 TW_INPUT_BLACKLIST := "uinput-goodix"
 
 TW_CUSTOM_CPU_TEMP_PATH := "/sys/class/thermal/thermal_zone7/temp"
 TW_BRIGHTNESS_PATH      := "/sys/class/backlight/panel0-backlight/brightness"
-# 6.18.39 names: ashmem, the touch drivers, the charger fuel gauge, the WLAN stack.
+# 6.18.39 names: ashmem, the touch drivers and the charger fuel gauge.
 # qti_battery_charger.ko does not exist in this kernel; the board charges through
 # nopmi-chg and sm5602_fg, and ashmem is a module rather than built in.
-TW_LOAD_VENDOR_MODULES  += "ashmem.ko adsp_loader_dlkm.ko focaltech_fts_i2c.ko goodix_ts.ko nt36xxx-i2c.ko synaptics_tcm_ts.ko xiaomi_touch.ko leds-qpnp-vibrator-ldo-tz.ko nopmi-chg.ko sm5602_fg.ko cnss_prealloc.ko cnss_nl.ko cnss_utils.ko wlan_firmware_service.ko icnss2.ko rmnet_wlan.ko rmnet_core.ko rmnet_ctl.ko"
+#
+# Only the modules the recovery needs before it can draw are loaded here. The
+# WLAN stack is deliberately not in this list: icnss2 waits for firmware and for
+# a modem that is not running in recovery, so insmod sits there instead of
+# returning, and the boot never reaches the UI. The WLAN modules are staged after
+# decryption instead (TW_POST_DECRYPT_MODULES), and only if OF_ENABLE_WLAN is on.
+TW_LOAD_VENDOR_MODULES  += "ashmem.ko xiaomi_touch.ko focaltech_fts_i2c.ko
+TW_LOAD_VENDOR_MODULES  += goodix_ts.ko nt36xxx-i2c.ko synaptics_tcm_ts.ko
+TW_LOAD_VENDOR_MODULES  += leds-qpnp-vibrator-ldo-tz.ko nopmi-chg.ko sm5602_fg.ko"
+# The 6.18 modules live in vendor/lib/modules/1.1 only; scanning the -gki
+# directories finds nothing and costs a probe per module.
+TW_LOAD_VENDOR_MODULES_EXCLUDE_GKI := true
 TW_POST_DECRYPT_MODULES := "cfg80211.ko gsim.ko ipam.ko qca_cld3_wlan.ko"
 
 TW_BATTERY_SYSFS_WAIT_SECONDS := 6
