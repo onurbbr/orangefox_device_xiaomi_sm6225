@@ -31,3 +31,12 @@ PRODUCT_MODEL := Redmi Note 12/13 4G
 PRODUCT_MANUFACTURER := Xiaomi
 PRODUCT_GMS_CLIENTID_BASE := android-xiaomi
 #
+
+# CrashRecovery ships a prebuilt system_server classpath fragment that lists
+# service-crashrecovery under "contents", while default_art_config.mk only names
+# it when RELEASE_CRASHRECOVERY_MODULE is true, which this product does not set.
+# Soong then rejects the fragment ("must also be declared in
+# PRODUCT_APEX_SYSTEM_SERVER_JARS") before it writes a single ninja file. The
+# append must come after vendor/twrp/config/common.mk, because that chain pulls
+# in default_art_config.mk, whose plain assignment would otherwise drop it.
+PRODUCT_APEX_SYSTEM_SERVER_JARS += com.android.crashrecovery:service-crashrecovery
