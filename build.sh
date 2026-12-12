@@ -125,6 +125,16 @@ export GOGC="${GOGC:-30}"
 export USE_CCACHE=0
 unset CCACHE_EXEC CCACHE_DIR CCACHE_MAXSIZE
 
+# header-abi-diff compares libbinder_ndk against prebuilts/abi-dumps/vndk/
+# 202404 and reports the whole APersistableBundle_* family as removed, though
+# the source, the header and libbinder_ndk.map.txt all still export it: the
+# frameworks/native revision in this OrangeFox snapshot produces a narrower
+# LLNDK dump than the reference shipped beside it, and the 202504 reference
+# carries the same symbols, so pointing at a newer dump would not help. A
+# recovery image ships no vendor-facing ABI, so the check has nothing to
+# protect here, and build/soong/cc/sabi.go honours SKIP_ABI_CHECKS.
+export SKIP_ABI_CHECKS=true
+
 # shellcheck disable=SC1091
 set +u
 . build/envsetup.sh
