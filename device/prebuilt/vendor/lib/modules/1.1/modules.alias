@@ -673,8 +673,6 @@ alias of:N*T*Cqcom,ufshc ufs_qcom
 alias of:N*T*Cqcom,ufshcC* ufs_qcom
 alias of:N*T*Cqcom,sm8550-ufshc ufs_qcom
 alias of:N*T*Cqcom,sm8550-ufshcC* ufs_qcom
-alias of:N*T*Cqcom,adsp-loader adsp_loader_dlkm
-alias of:N*T*Cqcom,adsp-loaderC* adsp_loader_dlkm
 alias of:N*T*Cqcom,spmi-sdam nvmem_qcom_spmi_sdam
 alias of:N*T*Cqcom,spmi-sdamC* nvmem_qcom_spmi_sdam
 alias of:N*T*Cqcom,ufs-phy-qrbtc-sdm845 phy_qcom_ufs_qrbtc_sdm845
