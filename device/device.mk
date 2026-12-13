@@ -145,7 +145,12 @@ TW_LOAD_VENDOR_MODULES  += leds-qpnp-vibrator-ldo-tz.ko nopmi-chg.ko sm5602_fg.k
 # The 6.18 modules live in vendor/lib/modules/1.1 only; scanning the -gki
 # directories finds nothing and costs a probe per module.
 TW_LOAD_VENDOR_MODULES_EXCLUDE_GKI := true
-TW_POST_DECRYPT_MODULES := "cfg80211.ko gsim.ko ipam.ko qca_cld3_wlan.ko"
+# qca_cld3_wlan depends on icnss2, and icnss2 in turn needs cnss_prealloc and
+# wlan_firmware_service; without them insmod rejects the WLAN module with "No
+# such file or directory" because the dependency symbol is missing. They are
+# listed before it in load order. icnss2 is safe here: by this point /vendor is
+# mounted, so the firmware it asks for is available.
+TW_POST_DECRYPT_MODULES := "cfg80211.ko cnss_prealloc.ko wlan_firmware_service.ko icnss2.ko gsim.ko ipam.ko qca_cld3_wlan.ko"
 
 TW_BATTERY_SYSFS_WAIT_SECONDS := 6
 TW_EXCLUDE_DEFAULT_USB_INIT   := true
