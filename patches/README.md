@@ -78,3 +78,15 @@ device-tree node the stock DT does not have, and editing the camera driver
 to register an LED class device, which would have to be repeated on every
 vendor drop.
 
+## 0004 — ignore dynamic partitions that are already gone
+
+`Unmap_Super_Devices()` destroys every logical partition it knows about and
+aborts the whole operation the moment one of them cannot be destroyed. After a
+`super.img` flash (or a second Format Data) the mapper nodes are already gone,
+so `DestroyLogicalPartition()` fails and Format Data stops with "Unable to
+unmap dynamic partitions" before it ever reaches the filesystem.
+
+The patch checks `lstat("/dev/block/mapper/<name>")` first and treats a missing
+node as already destroyed. The `-cow` counterpart was already guarded this
+way; only the main partition was not. The second loop in the same function
+walks `/dev/block/mapper` itself and needs no change.

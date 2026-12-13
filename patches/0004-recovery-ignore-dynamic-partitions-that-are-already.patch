@@ -1,0 +1,23 @@
+diff --git a/bootable/recovery/partitionmanager.cpp b/bootable/recovery/partitionmanager.cpp
+index 1111111..2222222 100644
+--- a/bootable/recovery/partitionmanager.cpp
++++ b/bootable/recovery/partitionmanager.cpp
+@@ -4851,8 +4851,16 @@
+ 			if (DataManager::GetIntValue("of_ab_device") == 1 || DataManager::GetStrValue("tw_has_boot_slots") == "1")
+ 				blk_device_partition.append(PartitionManager.Get_Active_Slot_Suffix());
+ 			(*iter)->UnMount(false);
+-			LOGINFO("removing dynamic partition: %s\n", blk_device_partition.c_str());
+-			destroyed = DestroyLogicalPartition(blk_device_partition);
++			struct stat part_st;
++			std::string part_mapper_path = "/dev/block/mapper/" + blk_device_partition;
++			if (lstat(part_mapper_path.c_str(), &part_st) == 0) {
++				LOGINFO("removing dynamic partition: %s\n", blk_device_partition.c_str());
++				destroyed = DestroyLogicalPartition(blk_device_partition);
++			} else {
++				// The logical partition is already gone (super.img was just
++				// flashed, or Format Data ran twice); there is nothing to destroy.
++				destroyed = true;
++			}
+ 			std::string cow_partition = blk_device_partition + "-cow";
+ 			std::string cow_partition_path = "/dev/block/mapper/" + cow_partition;
+ 			struct stat st;
