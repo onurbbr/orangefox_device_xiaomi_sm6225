@@ -54,3 +54,27 @@ once the kernel and the modules come from different places than the ROM's:
 
 Not done instead: dropping the dialog altogether, which would remove the way
 out for a device whose touch driver genuinely did not load.
+
+## 0003 — light the torch through the camera flash device
+
+The board's flash LED is a KTD2691 sitting on the camera's CCI bus. The vendor
+kernel does not describe it as an LED class device: the camera driver
+hard-codes the address (`0xc8 >> 1` on CCI master 1) and programs it through
+the cam-flash V4L2 node. A mainline-style `leds-ktd2691` binding therefore
+never appears on this device tree, and `GUIAction::flashlightImpl()` found
+neither `/sys/class/leds/flashlight` nor the `led:torch_0`/`led:switch_0`
+pair, so the button answered "Flashlight file not found".
+
+The patch keeps the existing sysfs attempts and adds the vendor path as the
+last resort: load `camera.ko` with its flash dependencies (`qcom-scm`,
+`mem-prot`, `secure_buffer`, `mem_buf_dev`, `leds-qti-flash`) from whichever
+module directory is visible, map and mount `vendor_dlkm` read-only through
+`lptools` when it is not, open `cam-flash-dev`, send the acquire/config/
+session packets, and toggle the torch current. The session is kept open
+between presses, so the second press only rewrites the enable register.
+
+Not done instead: porting `leds-ktd2691.c` from mainline, which needs a
+device-tree node the stock DT does not have, and editing the camera driver
+to register an LED class device, which would have to be repeated on every
+vendor drop.
+

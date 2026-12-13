@@ -1,0 +1,440 @@
+diff --git a/bootable/recovery/gui/action.cpp b/bootable/recovery/gui/action.cpp
+index 1111111..2222222 100644
+--- a/bootable/recovery/gui/action.cpp
++++ b/bootable/recovery/gui/action.cpp
+@@ -30,6 +30,10 @@
+ #include <sys/types.h>
+ #include <sys/ioctl.h>
+ #include <linux/input.h>
++#include <linux/videodev2.h>
++#include <sys/mount.h>
++#include <sys/syscall.h>
++#include <errno.h>
+ #include <time.h>
+ #include <unistd.h>
+ #include <stdlib.h>
+@@ -2606,6 +2610,407 @@
+ 	return 0;
+ }
+ 
++namespace {
++#ifndef VIDIOC_CAM_CONTROL
++struct cam_control_k {
++    uint32_t op_code;
++    uint32_t size;
++    uint32_t handle_type;
++    uint32_t reserved;
++    uint64_t handle;
++};
++#define VIDIOC_CAM_CONTROL _IOWR('V', BASE_VIDIOC_PRIVATE, struct cam_control_k)
++#endif
++
++struct cam_cmd_buf_desc_k {
++    int32_t mem_handle;
++    uint32_t offset;
++    uint32_t size;
++    uint32_t length;
++    uint32_t type;
++    uint32_t meta_data;
++};
++struct cam_packet_header_k {
++    uint32_t op_code;
++    uint32_t size;
++    uint64_t request_id;
++    uint32_t flags;
++    uint32_t padding;
++};
++struct cam_packet_k {
++    struct cam_packet_header_k header;
++    uint32_t cmd_buf_offset;
++    uint32_t num_cmd_buf;
++    uint32_t io_configs_offset;
++    uint32_t num_io_configs;
++    uint32_t patch_offset;
++    uint32_t num_patches;
++    uint32_t kmd_cmd_buf_index;
++    uint32_t kmd_cmd_buf_offset;
++    uint64_t payload[1];
++};
++struct cam_config_dev_cmd_k {
++    int32_t session_handle;
++    int32_t dev_handle;
++    uint64_t offset;
++    uint64_t packet_handle;
++};
++struct cam_release_dev_cmd_k {
++    int32_t session_handle;
++    int32_t dev_handle;
++};
++struct cam_req_mgr_session_info_k {
++    int32_t session_hdl;
++    int32_t reserved;
++};
++struct cam_mem_alloc_out_params_k {
++    uint32_t buf_handle;
++    int32_t fd;
++    uint64_t vaddr;
++};
++struct cam_mem_mgr_alloc_cmd_k {
++    uint64_t len;
++    uint64_t align;
++    int32_t mmu_hdls[16];
++    uint32_t num_hdl;
++    uint32_t flags;
++    struct cam_mem_alloc_out_params_k out;
++};
++struct cam_mem_mgr_release_cmd_k {
++    int32_t buf_handle;
++    uint32_t reserved;
++};
++struct __attribute__((packed)) cam_sensor_acquire_dev_k {
++    uint32_t session_handle;
++    uint32_t device_handle;
++    uint32_t handle_type;
++    uint32_t reserved;
++    uint64_t info_handle;
++};
++struct __attribute__((packed)) cam_flash_init_k {
++    uint32_t flash_type;
++    uint8_t reserved;
++    uint8_t cmd_type;
++    uint16_t reserved1;
++};
++struct __attribute__((packed)) cam_cmd_i2c_info_k {
++    uint32_t slave_addr;
++    uint8_t i2c_freq_mode;
++    uint8_t cmd_type;
++    uint16_t reserved;
++};
++struct __attribute__((packed)) cam_power_settings_k {
++    uint16_t power_seq_type;
++    uint16_t reserved;
++    uint32_t config_val_low;
++    uint32_t config_val_high;
++};
++struct __attribute__((packed)) cam_cmd_power_k {
++    uint32_t count;
++    uint8_t reserved;
++    uint8_t cmd_type;
++    uint16_t more_reserved;
++    struct cam_power_settings_k power_settings[1];
++};
++struct __attribute__((packed)) i2c_rdwr_header_k {
++    uint32_t count;
++    uint8_t op_code;
++    uint8_t cmd_type;
++    uint8_t data_type;
++    uint8_t addr_type;
++};
++struct __attribute__((packed)) i2c_random_wr_payload_k {
++    uint32_t reg_addr;
++    uint32_t reg_data;
++};
++struct __attribute__((packed)) cam_cmd_i2c_random_wr_k {
++    struct i2c_rdwr_header_k header;
++    struct i2c_random_wr_payload_k random_wr_payload[2];
++};
++
++static bool find_v4l_dev_by_name(const char* dev_prefix, const char* expected_name, std::string& out_dev) {
++    DIR* dir = opendir("/sys/class/video4linux");
++    if (!dir) return false;
++    struct dirent* ent;
++    while ((ent = readdir(dir)) != nullptr) {
++        if (strncmp(ent->d_name, dev_prefix, strlen(dev_prefix)) != 0)
++            continue;
++        std::string name_path = std::string("/sys/class/video4linux/") + ent->d_name + "/name";
++        std::string val;
++        if (TWFunc::read_file(name_path, val) == 0) {
++            if (val.find(expected_name) != std::string::npos) {
++                out_dev = std::string("/dev/") + ent->d_name;
++                closedir(dir);
++                return true;
++            }
++        }
++    }
++    closedir(dir);
++    return false;
++}
++
++static bool try_finit_module(const char* ko_path) {
++    int fd = open(ko_path, O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return false;
++    int rc = syscall(__NR_finit_module, fd, "", 0);
++    close(fd);
++    return (rc == 0 || errno == EEXIST);
++}
++
++static bool try_finit_flash_dir(const std::string& dir) {
++    static const char* dep_mods[] = {
++        "qcom-scm.ko", "qcom_scm.ko",
++        "mem-prot.ko", "mem_prot.ko",
++        "secure_buffer.ko", "mem_buf_dev.ko",
++        "leds-qti-flash.ko", "leds_qti_flash.ko",
++    };
++    for (const char* m : dep_mods) {
++        try_finit_module((dir + "/" + m).c_str());
++    }
++    return try_finit_module((dir + "/camera.ko").c_str());
++}
++
++static bool ensure_cam_flash_ready(std::string& crm_dev, std::string& flash_dev) {
++    if (find_v4l_dev_by_name("video", "cam-req-mgr", crm_dev) &&
++        find_v4l_dev_by_name("v4l-subdev", "cam-flash-dev", flash_dev))
++        return true;
++
++    bool loaded = false;
++    // Prefer vendor_dlkm matching the booted kernel first, then recovery prebuilt fallbacks
++    const char* direct_dirs[] = {
++        "/vendor_dlkm/lib/modules",
++        "/vendor/lib/modules/1.1",
++        "/vendor/lib/modules",
++        "/lib/modules",
++    };
++    for (const char* d : direct_dirs) {
++        if (try_finit_flash_dir(d)) {
++            loaded = true;
++            break;
++        }
++    }
++
++    if (!loaded) {
++        std::string slot = android::base::GetProperty("ro.boot.slot_suffix", "");
++        std::string blk = "/dev/block/mapper/vendor_dlkm" + slot;
++        bool mapped_here = false;
++        if (!TWFunc::Path_Exists(blk)) {
++            TWFunc::Exec_Cmd("lptools map vendor_dlkm" + slot + " >/dev/null 2>&1", false);
++            usleep(100000);
++            mapped_here = TWFunc::Path_Exists(blk);
++        }
++        if (TWFunc::Path_Exists(blk)) {
++            mkdir("/tmp/_vdlkm_fl", 0755);
++            if (mount(blk.c_str(), "/tmp/_vdlkm_fl", "ext4", MS_RDONLY, nullptr) == 0 ||
++                mount(blk.c_str(), "/tmp/_vdlkm_fl", "erofs", MS_RDONLY, nullptr) == 0) {
++                loaded = try_finit_flash_dir("/tmp/_vdlkm_fl/lib/modules");
++                umount("/tmp/_vdlkm_fl");
++            }
++            rmdir("/tmp/_vdlkm_fl");
++        }
++        if (mapped_here) {
++            TWFunc::Exec_Cmd("lptools unmap vendor_dlkm" + slot + " >/dev/null 2>&1", false);
++        }
++    }
++
++    for (int i = 0; i < 20; ++i) {
++        if (find_v4l_dev_by_name("video", "cam-req-mgr", crm_dev) &&
++            find_v4l_dev_by_name("v4l-subdev", "cam-flash-dev", flash_dev))
++            return true;
++        usleep(25000);
++    }
++    return false;
++}
++
++static bool alloc_cam_buf(int crm_fd, struct cam_mem_alloc_out_params_k& out, void*& ptr) {
++    struct cam_mem_mgr_alloc_cmd_k cmd = {};
++    cmd.len = 4096;
++    cmd.align = 4096;
++    cmd.flags = (1U << 3) | (1U << 4) | (1U << 6); // KMD_ACCESS | UMD_ACCESS | CMD_BUF_TYPE
++    struct cam_control_k ctrl = { 0x109 + 9, sizeof(cmd), 1, 0, (uint64_t)(uintptr_t)&cmd };
++    if (ioctl(crm_fd, VIDIOC_CAM_CONTROL, &ctrl) < 0)
++        return false;
++    out = cmd.out;
++    ptr = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, out.fd, 0);
++    if (ptr == MAP_FAILED) {
++        ptr = nullptr;
++        return false;
++    }
++    memset(ptr, 0, 4096);
++    return true;
++}
++
++static void free_cam_buf(int crm_fd, struct cam_mem_alloc_out_params_k& out, void*& ptr) {
++    if (ptr) {
++        munmap(ptr, 4096);
++        ptr = nullptr;
++    }
++    if (out.buf_handle) {
++        struct cam_mem_mgr_release_cmd_k rel = { (int32_t)out.buf_handle, 0 };
++        struct cam_control_k ctrl = { 0x109 + 11, sizeof(rel), 1, 0, (uint64_t)(uintptr_t)&rel };
++        ioctl(crm_fd, VIDIOC_CAM_CONTROL, &ctrl);
++        out.buf_handle = 0;
++    }
++    if (out.fd >= 0) {
++        close(out.fd);
++        out.fd = -1;
++    }
++}
++
++static bool ktd2691_set_torch(bool enable) {
++    static int s_crm_fd = -1;
++    static int s_fl_fd = -1;
++    static int32_t s_session_hdl = -1;
++    static int32_t s_dev_hdl = -1;
++
++    auto release_handles = []() {
++        if (s_fl_fd >= 0 && s_session_hdl >= 0 && s_dev_hdl >= 0) {
++            struct cam_release_dev_cmd_k rel = { s_session_hdl, s_dev_hdl };
++            struct cam_control_k ctrl = { 0x106, sizeof(rel), 1, 0, (uint64_t)(uintptr_t)&rel };
++            ioctl(s_fl_fd, VIDIOC_CAM_CONTROL, &ctrl);
++        }
++        if (s_crm_fd >= 0 && s_session_hdl >= 0) {
++            struct cam_req_mgr_session_info_k ses = { s_session_hdl, 0 };
++            struct cam_control_k ctrl = { 0x109 + 3, sizeof(ses), 1, 0, (uint64_t)(uintptr_t)&ses };
++            ioctl(s_crm_fd, VIDIOC_CAM_CONTROL, &ctrl);
++        }
++        if (s_fl_fd >= 0) { close(s_fl_fd); s_fl_fd = -1; }
++        if (s_crm_fd >= 0) { close(s_crm_fd); s_crm_fd = -1; }
++        s_session_hdl = -1;
++        s_dev_hdl = -1;
++    };
++
++    if (!enable) {
++        if (s_crm_fd < 0 || s_fl_fd < 0) {
++            release_handles();
++            return true;
++        }
++        struct cam_mem_alloc_out_params_k pkt_m = {}, wr_m = {};
++        pkt_m.fd = -1; wr_m.fd = -1;
++        void *pkt_p = nullptr, *wr_p = nullptr;
++        if (alloc_cam_buf(s_crm_fd, pkt_m, pkt_p) && alloc_cam_buf(s_crm_fd, wr_m, wr_p)) {
++            auto* wr = (struct cam_cmd_i2c_random_wr_k*)wr_p;
++            wr->header.count = 1;
++            wr->header.op_code = 1;
++            wr->header.cmd_type = 5;
++            wr->header.data_type = 1;
++            wr->header.addr_type = 1;
++            wr->random_wr_payload[0].reg_addr = 0x01;
++            wr->random_wr_payload[0].reg_data = 0x00;
++            auto* pkt = (struct cam_packet_k*)pkt_p;
++            pkt->header.op_code = 2; // NON_REALTIME_SET_OPS
++            pkt->header.request_id = 2;
++            pkt->num_cmd_buf = 1;
++            auto* descs = (struct cam_cmd_buf_desc_k*)((uint8_t*)&pkt->payload);
++            descs[0] = { (int32_t)wr_m.buf_handle, 0, 4096, (uint32_t)(sizeof(struct i2c_rdwr_header_k) + sizeof(struct i2c_random_wr_payload_k)), 0x7, 0 };
++            pkt->header.size = sizeof(*pkt) + sizeof(struct cam_cmd_buf_desc_k);
++            struct cam_config_dev_cmd_k cfg = { s_session_hdl, s_dev_hdl, 0, pkt_m.buf_handle };
++            struct cam_control_k ctrl = { 0x105, sizeof(cfg), 1, 0, (uint64_t)(uintptr_t)&cfg };
++            ioctl(s_fl_fd, VIDIOC_CAM_CONTROL, &ctrl);
++        }
++        free_cam_buf(s_crm_fd, wr_m, wr_p);
++        free_cam_buf(s_crm_fd, pkt_m, pkt_p);
++        release_handles();
++        return true;
++    }
++
++    if (s_crm_fd >= 0 && s_fl_fd >= 0) {
++        release_handles();
++    }
++
++    std::string crm_dev, flash_dev;
++    if (!ensure_cam_flash_ready(crm_dev, flash_dev))
++        return false;
++
++    s_crm_fd = open(crm_dev.c_str(), O_RDWR | O_CLOEXEC);
++    s_fl_fd = open(flash_dev.c_str(), O_RDWR | O_CLOEXEC);
++    if (s_crm_fd < 0 || s_fl_fd < 0) {
++        release_handles();
++        return false;
++    }
++
++    struct cam_req_mgr_session_info_k ses = {};
++    struct cam_control_k ctrl = { 0x109 + 2, sizeof(ses), 1, 0, (uint64_t)(uintptr_t)&ses };
++    if (ioctl(s_crm_fd, VIDIOC_CAM_CONTROL, &ctrl) < 0) {
++        release_handles();
++        return false;
++    }
++    s_session_hdl = ses.session_hdl;
++
++    struct cam_sensor_acquire_dev_k acq = {};
++    acq.session_handle = (uint32_t)s_session_hdl;
++    acq.handle_type = 1;
++    ctrl = { 0x102, sizeof(acq), 1, 0, (uint64_t)(uintptr_t)&acq };
++    if (ioctl(s_fl_fd, VIDIOC_CAM_CONTROL, &ctrl) < 0) {
++        release_handles();
++        return false;
++    }
++    s_dev_hdl = (int32_t)acq.device_handle;
++
++    struct cam_mem_alloc_out_params_k m[6];
++    void* p[6] = {};
++    for (int i = 0; i < 6; ++i) {
++        m[i] = {};
++        m[i].fd = -1;
++        if (!alloc_cam_buf(s_crm_fd, m[i], p[i])) {
++            for (int j = 0; j <= i; ++j) free_cam_buf(s_crm_fd, m[j], p[j]);
++            release_handles();
++            return false;
++        }
++    }
++
++    auto* finit = (struct cam_flash_init_k*)p[2];
++    finit->flash_type = 1;
++    finit->cmd_type = 10;
++
++    auto* i2c = (struct cam_cmd_i2c_info_k*)p[3];
++    i2c->slave_addr = 0xc8;
++    i2c->i2c_freq_mode = 1;
++    i2c->cmd_type = 4;
++
++    auto* pup = (struct cam_cmd_power_k*)p[4];
++    pup->count = 1;
++    pup->cmd_type = 2;
++    pup->power_settings[0].power_seq_type = 3; // SENSOR_VIO
++    pup->power_settings[0].config_val_low = 1800000;
++    pup->power_settings[0].config_val_high = 1800000;
++
++    auto* wr = (struct cam_cmd_i2c_random_wr_k*)p[5];
++    wr->header.count = 2;
++    wr->header.op_code = 1;
++    wr->header.cmd_type = 5;
++    wr->header.data_type = 1;
++    wr->header.addr_type = 1;
++    wr->random_wr_payload[0] = { 0x04, 0x2f };
++    wr->random_wr_payload[1] = { 0x01, 0x02 };
++
++    auto* pkt = (struct cam_packet_k*)p[0];
++    pkt->header.op_code = 0; // CAM_FLASH_PACKET_OPCODE_INIT
++    pkt->header.request_id = 1;
++    pkt->num_cmd_buf = 5;
++    auto* descs = (struct cam_cmd_buf_desc_k*)((uint8_t*)&pkt->payload);
++    descs[0] = { (int32_t)m[1].buf_handle, 0, 4096, 0, 0x9, 0 };
++    descs[1] = { (int32_t)m[2].buf_handle, 0, 4096, sizeof(*finit), 0x9, 0 };
++    descs[2] = { (int32_t)m[3].buf_handle, 0, 4096, sizeof(*i2c), 0x9, 0 };
++    descs[3] = { (int32_t)m[4].buf_handle, 0, 4096, sizeof(*pup), 0x9, 0 };
++    descs[4] = { (int32_t)m[5].buf_handle, 0, 4096, sizeof(*wr), 0x7, 0 };
++    pkt->header.size = sizeof(*pkt) + 5 * sizeof(struct cam_cmd_buf_desc_k);
++
++    struct cam_config_dev_cmd_k cfg = { s_session_hdl, s_dev_hdl, 0, m[0].buf_handle };
++    ctrl = { 0x105, sizeof(cfg), 1, 0, (uint64_t)(uintptr_t)&cfg };
++    bool ok = (ioctl(s_fl_fd, VIDIOC_CAM_CONTROL, &ctrl) == 0);
++
++    for (int i = 0; i < 6; ++i)
++        free_cam_buf(s_crm_fd, m[i], p[i]);
++
++    if (!ok) {
++        release_handles();
++        return false;
++    }
++    return true;
++}
++} // namespace
++
+ int GUIAction::flashlightImpl(std::string arg __unused)
+ {
+     string enable_flash;
+@@ -2657,6 +3062,16 @@
+           DataManager::SetValue("of_flash_on", "0");
+ 				}
+ 			} else {
++				bool want_on = (fl_used != "1");
++				bool ok = ktd2691_set_torch(want_on);
++				if (!ok && want_on) {
++					usleep(300000);
++					ok = ktd2691_set_torch(true);
++				}
++				if (ok) {
++					DataManager::SetValue("of_flash_on", want_on ? "1" : "0");
++					return 0;
++				}
+ 				gui_print_color("warning", "Flashlight file not found!\n");
+ 				return 0;
+ 			}
