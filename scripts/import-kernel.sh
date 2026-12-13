@@ -80,11 +80,17 @@ cp -a "$WORK/Image" "$DEVICE_DIR/prebuilt/kernel"
 find "$STAGE" -maxdepth 1 -name '*.ko' -exec cp -a {} "$MOD_DIR/" \;
 
 MAINLINE="$(cd "$MOD_DIR" && ls -1 *.ko | sort)"
-WANTED="$(awk '/TW_LOAD_VENDOR_MODULES|TW_POST_DECRYPT_MODULES/ {
+
+# camera.ko is not in either device.mk list because the GUI loads it lazily
+# when the torch is switched on, and it looks in the ramdisk first. Keeping it
+# here means the flashlight works before anything mounts vendor_dlkm.
+RAMDISK_EXTRA="camera.ko"
+
+WANTED="$( { awk '/TW_LOAD_VENDOR_MODULES|TW_POST_DECRYPT_MODULES/ {
 		while (match($0, /[A-Za-z0-9_.-]+\.ko/)) {
 			print substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH)
 		}
-	}' "$DEVICE_DIR/device.mk" | sort -u)"
+	}' "$DEVICE_DIR/device.mk"; printf '%s\n' "$RAMDISK_EXTRA"; } | sort -u)"
 EXTRA="$(comm -13 <(printf '%s\n' "$MAINLINE") <(printf '%s\n' "$WANTED") || true)"
 if [ -n "$EXTRA" ]; then
 	echo "==> taking the vendor_dlkm modules the device tree names"
