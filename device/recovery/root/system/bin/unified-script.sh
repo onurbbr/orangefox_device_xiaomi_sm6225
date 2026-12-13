@@ -39,12 +39,6 @@ process_device() {
 	tapas)
 		setdevicemodel "23021RAAEG";
 	;;
-	sapphiren)
-		setdevicemodel "23124RA7EO";
-	;;
-	sapphire)
-		setdevicemodel "23129RAA4G";
-	;;
 	*)
 		setdevicename "topaz";
 		setdevicemodel "23021RAA2Y";

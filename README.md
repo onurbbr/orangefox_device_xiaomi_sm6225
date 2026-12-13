@@ -1,7 +1,7 @@
-# OrangeFox Recovery for the Xiaomi Redmi Note 12 4G (`tapas` / `topaz`)
+# OrangeFox Recovery for the Xiaomi Redmi Note 12 (`tapas` / `topaz`)
 
-An OrangeFox `fox_16.0` device tree for the Redmi Note 12 4G (`tapas`) and its NFC
-variant (`topaz`), built against the Linux 6.18 kernel from
+An OrangeFox `fox_16.0` device tree for the Redmi Note 12 (`tapas`), built against
+the Linux 6.18 kernel from
 [`android_kernel_xiaomi_sm6225`](https://github.com/onurbbr/android_kernel_xiaomi_sm6225)
 instead of the 5.15 kernel the phone ships.
 
@@ -60,7 +60,7 @@ AOSP prebuilt tools expect. `repo` is downloaded into
 The output lands in `out-release/`:
 
 ```
-recovery-ofox-6.18.39-android17-6-00031-g828e77c9db0b-topaz.img
+recovery-ofox-6.18.39-android17-6-00033-g493fe23fac4d-topaz.img
 OrangeFox-R12.0-Unofficial-topaz.zip
 SHA256SUMS
 ```
@@ -70,8 +70,8 @@ SHA256SUMS
 Flash the `OrangeFox-*.zip` from an existing recovery, or fastboot the image into
 the recovery partition (`fastboot flash recovery recovery-ofox-*.img`, then
 `fastboot reboot recovery`). The tree declares
-`TARGET_OTA_ASSERT_DEVICE := topaz,tapas,sapphire,sapphiren`, so the installer
-accepts any of those boards; only `tapas`/`topaz` have been used with this kernel.
+`TARGET_OTA_ASSERT_DEVICE := topaz,tapas`, so the installer accepts either
+codename.
 
 ## Status
 
