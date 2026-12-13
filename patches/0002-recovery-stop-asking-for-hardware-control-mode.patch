@@ -1,0 +1,97 @@
+diff --git a/bootable/recovery/kernel_module_loader.cpp b/bootable/recovery/kernel_module_loader.cpp
+index 1111111..2222222 100644
+--- a/bootable/recovery/kernel_module_loader.cpp
++++ b/bootable/recovery/kernel_module_loader.cpp
+@@ -4,6 +4,10 @@
+ #include "data.hpp"
+ #include <cutils/properties.h>
+ #include <dirent.h>
++#include <fcntl.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++#include <linux/input.h>
+ 
+ #ifdef OF_LOAD_ROM_MODULES
+ #include <algorithm>
+@@ -111,7 +115,16 @@
+ 
+ 	std::vector<std::string> search_dirs = {
+ 		SYSTEM_DLKM_MODULE_DIR,
+-		VENDOR_DLKM_MODULE_DIR
++		VENDOR_DLKM_MODULE_DIR,
++		/*
++		 * The ramdisk carries the modules this build shipped in vendor_boot
++		 * and in the recovery image. A module that is not in a dlkm image can
++		 * still be staged from there, which is where the wifi stack lives on
++		 * a device whose vendor_dlkm image has no room for it.
++		 */
++		std::string(VENDOR_MODULE_DIR) + "/1.1",
++		VENDOR_MODULE_DIR,
++		VENDOR_BOOT_MODULE_DIR
+ 	};
+ 
+ 	std::string module_list;
+@@ -180,7 +193,7 @@
+ 		}
+ 
+ 		if (!found) {
+-			LOGINFO("Post-decrypt module not found in system_dlkm/vendor_dlkm or first-level subdirs: %s\n", mod.c_str());
++			LOGINFO("Post-decrypt module not found in the dlkm images or the ramdisk module directories: %s\n", mod.c_str());
+ 		}
+ 	}
+ 
+@@ -445,6 +458,45 @@
+ }
+ #endif
+ 
++/*
++ * A touchscreen the kernel already drives means the GUI can be used without
++ * any of the vendor modules, so asking the user to fall back to hardware-key
++ * control would be wrong. Ask the input layer rather than guessing from the
++ * module count: the touch driver may be built into the kernel, and the vendor
++ * modules may load fine while something else is missing.
++ */
++#define KML_BITS_PER_LONG (sizeof(unsigned long) * 8)
++#define KML_NBITS(x) ((((x) - 1) / KML_BITS_PER_LONG) + 1)
++#define KML_OFF(x) ((x) % KML_BITS_PER_LONG)
++#define KML_LONG(x) ((x) / KML_BITS_PER_LONG)
++#define KML_TEST_BIT(bit, array) \
++	((array[KML_LONG(bit)] >> KML_OFF(bit)) & 1)
++
++static bool Touchscreen_Present() {
++	for (int i = 0; i < 32; ++i) {
++		std::string node = "/dev/input/event" + std::to_string(i);
++		int fd = open(node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++
++		if (fd < 0)
++			continue;
++
++		unsigned long absbits[KML_NBITS(ABS_CNT)] = {};
++		bool touch = false;
++
++		if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0)
++			touch = KML_TEST_BIT(ABS_MT_POSITION_X, absbits) ||
++				KML_TEST_BIT(ABS_MT_POSITION, absbits);
++		close(fd);
++
++		if (touch) {
++			LOGINFO("Touchscreen present: %s\n", node.c_str());
++			return true;
++		}
++	}
++
++	return false;
++}
++
+ bool KernelModuleLoader::Load_Vendor_Modules() {
+ 	// check /lib/modules (ramdisk vendor_boot)
+ 	// check /lib/modules/N.N (ramdisk vendor_boot)
+@@ -630,7 +682,7 @@
+ 		sysroot->UnMount(false);
+ #endif
+ 
+-	if (modules_loaded == 0)
++	if (modules_loaded == 0 && !Touchscreen_Present())
+ 		DataManager::SetValue("of_request_switch_control_mode", "1");
+ 
+ #ifdef OF_LOAD_ROM_MODULES

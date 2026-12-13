@@ -31,3 +31,26 @@ Not done instead: raising `RELEASE_BOARD_API_LEVEL` to 202504, which would flip
 every other 202504 gate in the platform policy; or declaring the attributes from
 a device `BOARD_SEPOLICY_DIRS` file, which is concatenated after the platform
 vendor policy and is too late for a single-pass `checkpolicy`.
+
+## 0002 — read the modules from the ramdisk and keep the GUI in touch mode
+
+Two problems in `bootable/recovery/kernel_module_loader.cpp`, both visible only
+once the kernel and the modules come from different places than the ROM's:
+
+1. `Stage_Post_Decrypt_Modules()` searched only `system_dlkm` and `vendor_dlkm`
+   for the modules named in `TW_POST_DECRYPT_MODULES`. A build whose wifi stack
+   ships in the recovery ramdisk (`/vendor/lib/modules/1.1`) or in vendor_boot
+   (`/lib/modules`) therefore staged nothing, and `qca_cld3_wlan.ko` failed with
+   "No such file or directory" even though the file was there. The patch adds
+   those three directories to the search list.
+
+2. `Load_Vendor_Modules()` set `of_request_switch_control_mode` whenever no
+   module loaded, and the GUI turned that into the "Hardware GUI control"
+   dialog. The count is the wrong signal: the touchscreen driver can be built
+   into the kernel, and the dialog appeared on every recovery start although
+   touch worked. The patch asks the input layer instead (`EVIOCGBIT(EV_ABS)` on
+   `/dev/input/event*`, looking for `ABS_MT_POSITION_X`), so the dialog only
+   appears when there really is no touchscreen to drive.
+
+Not done instead: dropping the dialog altogether, which would remove the way
+out for a device whose touch driver genuinely did not load.
