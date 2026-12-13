@@ -25,9 +25,10 @@ scripts. It does not hold the OrangeFox sources, which are synced at build time:
 Recovery runs on the kernel image, and every module it loads must be built by the
 same compiler with the same configuration: the kernel enables LTO and CFI, so a
 module records type hashes and a `vermagic` that only match its own build. The
-image and the modules are therefore kept as one set, and `build.sh` reads the
-release string out of the image and refuses to build when a module the device tree
-loads by name is missing.
+image and the modules are therefore kept as one set. `build.sh` reads the release
+string out of the image, refuses to build when a module the device tree loads by
+name is missing, and reads the `vermagic` every module carries to check that the
+whole directory was built by that same image.
 
 ## Why the module names are not the stock ones
 

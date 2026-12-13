@@ -129,7 +129,40 @@ done < <(awk '/TW_LOAD_VENDOR_MODULES|TW_POST_DECRYPT_MODULES/ {
 	}' "$DEVICE_DEST/device.mk" | sort -u)
 [ "$missing" -eq 0 ] || die "$missing module(s) the device tree names are not in $MOD_DIR"
 
-echo "    kernel $KREL, $(ls -1 "$MOD_DIR"/*.ko | wc -l) modules"
+# The image and the modules have to come from one kernel build. ThinLTO and CFI
+# fix the module ABI at link time and CONFIG_MODVERSIONS hashes every symbol, so
+# a module built from a different commit of the same release still refuses to
+# load; the recovery then starts without touch, wifi or the charger driver and
+# looks like it is stuck on the logo. Read the vermagic each module carries and
+# compare it with the one the first module declares.
+vermagic_of() {
+	if command -v modinfo >/dev/null 2>&1; then
+		modinfo -F vermagic "$1" 2>/dev/null
+	else
+		tr '\0' '\n' <"$1" | sed -n 's/^vermagic=//p' | head -n 1
+	fi
+}
+first_mod=""
+mismatched=0
+for ko in "$MOD_DIR"/*.ko; do
+	v="$(vermagic_of "$ko")"
+	if [ -z "$v" ]; then
+		echo "NO VERMAGIC: $(basename "$ko")" >&2
+		mismatched=$((mismatched + 1))
+	elif [ -z "$first_mod" ]; then
+		first_mod="$v"
+	elif [ "$v" != "$first_mod" ]; then
+		echo "DIFFERENT BUILD: $(basename "$ko") is '$v', expected '$first_mod'" >&2
+		mismatched=$((mismatched + 1))
+	fi
+done
+[ "$mismatched" -eq 0 ] || die "$mismatched module(s) were not built with the image in $MOD_DIR"
+case "$first_mod" in
+"$KREL"*) ;;
+*) die "the modules were built for '${first_mod%% *}', the image is $KREL" ;;
+esac
+
+echo "    kernel $KREL, $(ls -1 "$MOD_DIR"/*.ko | wc -l) modules, vermagic $first_mod"
 
 # ---- Phase 3: lunch -----------------------------------------------------
 
