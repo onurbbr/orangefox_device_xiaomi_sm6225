@@ -123,7 +123,12 @@ TW_FRAMERATE            := 120
 # Blacklist Goodix fingerprint. There's no reason to include this input in recovery
 TW_INPUT_BLACKLIST := "uinput-goodix"
 
-TW_CUSTOM_CPU_TEMP_PATH := "/sys/class/thermal/thermal_zone7/temp"
+# CPU temperature needs the tsens block, and the kernel has no driver bound to
+# it: the sensor node describes itself as qcom,tsens24xx, which 6.18 does not
+# match, and the port that taught it was dropped because Android stopped
+# booting with it. Until that is fixed properly the only thermal zones are the
+# battery sensors, and pointing this at one of those would label a battery
+# reading as the CPU. TWRP disables the reading when the path does not exist.
 TW_BRIGHTNESS_PATH      := "/sys/class/backlight/panel0-backlight/brightness"
 # 6.18.39 names: ashmem, the touch drivers and the charger fuel gauge.
 # qti_battery_charger.ko does not exist in this kernel; the board charges through
