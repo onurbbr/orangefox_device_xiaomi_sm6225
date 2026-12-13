@@ -71,7 +71,7 @@ index 1111111..2222222 100644
 +
 +		if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absbits)), absbits) >= 0)
 +			touch = KML_TEST_BIT(ABS_MT_POSITION_X, absbits) ||
-+				KML_TEST_BIT(ABS_MT_POSITION, absbits);
++				KML_TEST_BIT(ABS_MT_POSITION_Y, absbits);
 +		close(fd);
 +
 +		if (touch) {
