@@ -19,6 +19,16 @@ nix_reexec "$ROOT/scripts/nix/shell.nix" "$ROOT/scripts/check-host.sh" "$@"
 missing=0
 
 ok() { printf '  %-28s %s\n' "$1" "$2"; }
+
+# The image's release string is the first field of its vermagic, so it is
+# always followed by " SMP": anchoring on that keeps the match from picking up
+# unrelated dotted strings out of a 44 MB binary. What follows the version is
+# not fixed, because build.sh can name the kernel after something other than
+# the Android release and can leave out the KMI, the patch count or the sha.
+release_of() {
+	grep -aoE '[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9_.-]+ SMP' "$1" 2>/dev/null |
+		head -n 1 | sed 's/ SMP$//'
+}
 bad() {
 	printf '  %-28s MISSING%s\n' "$1" "${2:+ ($2)}"
 	missing=$((missing + 1))
@@ -43,7 +53,7 @@ echo "==> kernel"
 kernel="$ROOT/device/prebuilt/kernel"
 if [ -s "$kernel" ]; then
 	ok "kernel image" "$(du -h "$kernel" | cut -f1)"
-	release="$(grep -aoE '[0-9]+\.[0-9]+\.[0-9]+-android[0-9]+-[0-9]+-[0-9]{5}-g[0-9a-f]{12}' "$kernel" | head -n1)"
+	release="$(release_of "$kernel")"
 	[ -n "$release" ] && ok "kernel release" "$release" || bad "kernel release" "no release string in the image"
 else
 	bad "kernel image" "missing $kernel"

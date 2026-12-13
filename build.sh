@@ -31,6 +31,16 @@ DEVICE_SRC="$ROOT/device"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+# The image's release string is the first field of its vermagic, so it is
+# always followed by " SMP": anchoring on that keeps the match from picking up
+# unrelated dotted strings out of a 44 MB binary. What follows the version is
+# not fixed, because build.sh can name the kernel after something other than
+# the Android release and can leave out the KMI, the patch count or the sha.
+release_of() {
+	grep -aoE '[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9_.-]+ SMP' "$1" 2>/dev/null |
+		head -n 1 | sed 's/ SMP$//'
+}
+
 usage() {
 	cat <<'EOF'
 usage: build.sh [options]
@@ -114,7 +124,7 @@ MOD_DIR="$DEVICE_DEST/prebuilt/vendor/lib/modules/1.1"
 [ -s "$KERNEL_IMG" ] || die "no kernel image at $KERNEL_IMG"
 [ -d "$MOD_DIR" ] || die "no module directory at $MOD_DIR"
 
-KREL="$(grep -aoE '[0-9]+\.[0-9]+\.[0-9]+-android[0-9]+-[0-9]+-[0-9]{5}-g[0-9a-f]{12}' "$KERNEL_IMG" | head -n 1)"
+KREL="$(release_of "$KERNEL_IMG")"
 [ -n "$KREL" ] || die "$KERNEL_IMG does not carry a kernel release string"
 
 # Every module the device tree loads by name has to be here, or the recovery

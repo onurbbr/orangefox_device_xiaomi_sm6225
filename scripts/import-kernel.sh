@@ -25,6 +25,16 @@ KEEP=0
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
+# The image's release string is the first field of its vermagic, so it is
+# always followed by " SMP": anchoring on that keeps the match from picking up
+# unrelated dotted strings out of a 44 MB binary. What follows the version is
+# not fixed, because build.sh can name the kernel after something other than
+# the Android release and can leave out the KMI, the patch count or the sha.
+release_of() {
+	grep -aoE '[0-9]+\.[0-9]+\.[0-9]+-[A-Za-z0-9_.-]+ SMP' "$1" 2>/dev/null |
+		head -n 1 | sed 's/ SMP$//'
+}
+
 usage() {
 	cat <<'EOF'
 usage: import-kernel.sh --zip FILE [options]
@@ -60,7 +70,7 @@ echo "==> extracting $ZIP"
 unzip -q "$ZIP" Image stage1_modules.tar.gz vdlkm_tapas.img -d "$WORK" \
 	|| die "the zip does not carry Image, stage1_modules.tar.gz and vdlkm_tapas.img"
 
-KREL="$(grep -aoE '[0-9]+\.[0-9]+\.[0-9]+-android[0-9]+-[0-9]+-[0-9]{5}-g[0-9a-f]{12}' "$WORK/Image" | head -n 1)"
+KREL="$(release_of "$WORK/Image")"
 [ -n "$KREL" ] || die "the image carries no kernel release string"
 
 MOD_DIR="$DEVICE_DIR/prebuilt/vendor/lib/modules/1.1"
