@@ -173,8 +173,14 @@ export ALLOW_MISSING_DEPENDENCIES=true
 export FOX_BUILD_DEVICE=topaz
 export FOX_BUILD_TYPE="${FOX_BUILD_TYPE:-Unofficial}"
 export LC_ALL=C
-export GOMEMLIMIT="${GOMEMLIMIT:-11GiB}"
-export GOGC="${GOGC:-30}"
+# soong_build is a Go program and its analysis of the whole tree is the memory
+# peak of the build: with GOMEMLIMIT at 11GiB it grew to a 12.1 GiB RSS and the
+# kernel OOM killer took it on a 15 GiB machine, which ninja reports only as
+# "subcommand failed" with no error line. A 6 GiB soft limit makes the collector
+# work harder instead, and GOGC=20 reaches that ceiling sooner. Both are
+# overridable for a machine with more memory.
+export GOMEMLIMIT="${GOMEMLIMIT:-6GiB}"
+export GOGC="${GOGC:-20}"
 export USE_CCACHE=0
 unset CCACHE_EXEC CCACHE_DIR CCACHE_MAXSIZE
 
@@ -225,7 +231,19 @@ set -e
 # ---- Phase 4: build -----------------------------------------------------
 
 echo "=== Phase 4: build recoveryimage (jobs: $JOBS) ==="
-m -j"$JOBS" recoveryimage
+free -h 2>/dev/null || true
+
+# Ninja prints "subcommand failed" without an error line when a child was killed
+# by the kernel, so an OOM kill is turned into a message that says what happened
+# instead of leaving the last line of the log as the only clue.
+if ! m -j"$JOBS" recoveryimage; then
+	if dmesg 2>/dev/null | grep -q 'Killed process .*(soong_build)'; then
+		echo "ERROR: the kernel OOM killer stopped soong_build; the build did not fail on its own." >&2
+		echo "       Retry with --jobs 4 and fewer applications open, or raise the swap." >&2
+		exit 1
+	fi
+	die "recoveryimage failed (see the log above; '$FOX/out/verbose.log.gz' has the full output)"
+fi
 
 # ---- Phase 5: package ---------------------------------------------------
 
